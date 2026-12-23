@@ -31,8 +31,11 @@ export const ROUTES: RouteMeta[] = [
 export const DEFAULT_LANDSD_API_KEY = '3967f8f365694e0798af3e7678509421';
 
 export const LANDSD_ENDPOINTS = {
+  // Tile block 11 covers all of Kowloon (TST, Hung Hom, Whampoa, West Kowloon) + Victoria Harbour
+  // & HK Island north shore (114.116°E–114.262°E, 22.247°N–22.355°N), avoiding 16 irrelevant far-away
+  // New Territories / Lantau sub-tilesets that otherwise waste quota and trigger HTTP 429 when facing west.
   meshTileset: (key: string) =>
-    `https://data.map.gov.hk/api/3d-data/meshmodel/WGS84/tileset.json?key=${encodeURIComponent(key)}`,
+    `https://data.map.gov.hk/api/3d-data/meshmodel/WGS84/11/tileset.json?key=${encodeURIComponent(key)}`,
   buildingTileset: (key: string) =>
     `https://data.map.gov.hk/api/3d-data/3dsd/WGS84/building/tileset.json?key=${encodeURIComponent(key)}`,
   infrastructureTileset: (key: string) =>

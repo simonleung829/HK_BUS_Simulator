@@ -475,27 +475,35 @@ export function CesiumViewer({
           // so any throttled Open3Dhk tile recovers instead of leaving missing holes.
           const meshResource = createLandsDRetryResource(
             LANDSD_ENDPOINTS.meshTileset(effectiveKey),
-            6
+            8
           );
           const mesh = await Cesium.Cesium3DTileset.fromUrl(
             meshResource,
             {
               maximumScreenSpaceError: sse,
+              // Keep dynamicScreenSpaceError gentle (2.4x instead of 8x) so buildings
+              // 180–450m ahead down Salisbury Rd (e.g. 06:51 HK Cultural Centre & Star Ferry)
+              // stay detailed instead of dropping to ultra-coarse L3/L4 blocks.
               dynamicScreenSpaceError: true,
-              dynamicScreenSpaceErrorDensity: 0.00278,
-              dynamicScreenSpaceErrorFactor: 8.0,
+              dynamicScreenSpaceErrorDensity: 0.0012,
+              dynamicScreenSpaceErrorFactor: 2.4,
               foveatedScreenSpaceError: true,
-              foveatedConeSize: 0.35,
+              foveatedConeSize: 0.4,
               foveatedTimeDelay: 0.2,
+              // CRITICAL: keep immediatelyLoadDesiredLevelOfDetail = false so Cesium ALWAYS
+              // loads solid intermediate/base fallback mesh tiles first (zero empty water holes
+              // when turning west onto Salisbury Rd toward 06:51 Cultural Centre / Star Ferry),
+              // while skipLevelOfDetail still jumps quickly to crisp street-level leaves.
               skipLevelOfDetail: true,
-              baseScreenSpaceError: 1024,
-              skipScreenSpaceErrorFactor: 16,
+              baseScreenSpaceError: 512,
+              skipScreenSpaceErrorFactor: 8,
               skipLevels: 1,
-              immediatelyLoadDesiredLevelOfDetail: true,
-              loadSiblings: false,
+              immediatelyLoadDesiredLevelOfDetail: false,
+              loadSiblings: true,
               cullWithChildrenBounds: true,
-              // Keep in-flight tile requests alive across camera turns & preload views
-              cullRequestsWhileMoving: false,
+              // Cancel stale behind-the-bus requests during continuous driving (03:50 -> 06:51)
+              cullRequestsWhileMoving: true,
+              cullRequestsWhileMovingMultiplier: 24.0,
               preloadWhenHidden: false,
               cacheBytes: 1536 * 1024 * 1024,
               maximumCacheOverflowBytes: 512 * 1024 * 1024,
@@ -905,61 +913,71 @@ export function CesiumViewer({
       }
       if (cancelled || viewer.isDestroyed()) return;
 
-      // Focus 100% of initial request budget straight on the exact 03:50 Hung Hom Bypass
-      // Chase Cam view so foreground flyover, mid-ground curve, and K11 Musea/TST skyline
-      // load completely solid before entering the simulation (no wasted off-route tiles!).
-      const frame = sampleFrameAtTime(route, timeRef.current);
-      const headingRad = frame.headingRad;
-      const basePos = Cesium.Cartesian3.fromDegrees(
-        frame.lon,
-        frame.lat,
-        frame.height + wheelOffsetM
-      );
-      const enu = Cesium.Transforms.eastNorthUpToFixedFrame(basePos);
-      const fwd = Cesium.Cartesian3.normalize(
-        Cesium.Matrix4.multiplyByPointAsVector(
-          enu,
-          new Cesium.Cartesian3(Math.sin(headingRad), Math.cos(headingRad), 0),
+      // Helper to aim the camera at any simulation timestamp's exact Chase Cam viewpoint
+      const aimChaseAtTime = (tSec: number) => {
+        const frame = sampleFrameAtTime(route, tSec);
+        const headingRad = frame.headingRad;
+        const basePos = Cesium.Cartesian3.fromDegrees(
+          frame.lon,
+          frame.lat,
+          frame.height + wheelOffsetM
+        );
+        const enu = Cesium.Transforms.eastNorthUpToFixedFrame(basePos);
+        const fwd = Cesium.Cartesian3.normalize(
+          Cesium.Matrix4.multiplyByPointAsVector(
+            enu,
+            new Cesium.Cartesian3(Math.sin(headingRad), Math.cos(headingRad), 0),
+            new Cesium.Cartesian3()
+          ),
           new Cesium.Cartesian3()
-        ),
-        new Cesium.Cartesian3()
-      );
-      const up = Cesium.Cartesian3.normalize(
-        Cesium.Matrix4.multiplyByPointAsVector(
-          enu,
-          Cesium.Cartesian3.UNIT_Z,
+        );
+        const up = Cesium.Cartesian3.normalize(
+          Cesium.Matrix4.multiplyByPointAsVector(
+            enu,
+            Cesium.Cartesian3.UNIT_Z,
+            new Cesium.Cartesian3()
+          ),
           new Cesium.Cartesian3()
-        ),
-        new Cesium.Cartesian3()
-      );
-      const camPos = Cesium.Cartesian3.add(
-        Cesium.Cartesian3.add(
-          basePos,
-          Cesium.Cartesian3.multiplyByScalar(fwd, -28, new Cesium.Cartesian3()),
+        );
+        const camPos = Cesium.Cartesian3.add(
+          Cesium.Cartesian3.add(
+            basePos,
+            Cesium.Cartesian3.multiplyByScalar(fwd, -28, new Cesium.Cartesian3()),
+            new Cesium.Cartesian3()
+          ),
+          Cesium.Cartesian3.multiplyByScalar(up, 13.5, new Cesium.Cartesian3()),
           new Cesium.Cartesian3()
-        ),
-        Cesium.Cartesian3.multiplyByScalar(up, 13.5, new Cesium.Cartesian3()),
-        new Cesium.Cartesian3()
-      );
-      const lookAt = Cesium.Cartesian3.add(
-        Cesium.Cartesian3.add(
-          basePos,
-          Cesium.Cartesian3.multiplyByScalar(fwd, 18, new Cesium.Cartesian3()),
+        );
+        const lookAt = Cesium.Cartesian3.add(
+          Cesium.Cartesian3.add(
+            basePos,
+            Cesium.Cartesian3.multiplyByScalar(fwd, 18, new Cesium.Cartesian3()),
+            new Cesium.Cartesian3()
+          ),
+          Cesium.Cartesian3.multiplyByScalar(up, 2.4, new Cesium.Cartesian3()),
           new Cesium.Cartesian3()
-        ),
-        Cesium.Cartesian3.multiplyByScalar(up, 2.4, new Cesium.Cartesian3()),
-        new Cesium.Cartesian3()
-      );
-      const dir = Cesium.Cartesian3.normalize(
-        Cesium.Cartesian3.subtract(lookAt, camPos, new Cesium.Cartesian3()),
-        new Cesium.Cartesian3()
-      );
-      viewer.camera.setView({
-        destination: camPos,
-        orientation: { direction: dir, up },
-      });
+        );
+        const dir = Cesium.Cartesian3.normalize(
+          Cesium.Cartesian3.subtract(lookAt, camPos, new Cesium.Cartesian3()),
+          new Cesium.Cartesian3()
+        );
+        viewer.camera.setView({
+          destination: camPos,
+          orientation: { direction: dir, up },
+        });
+      };
 
-      await waitForTiles(4500, 15000, 18, 96, 'Pre-loading Hung Hom Bypass & TST mesh (03:50)');
+      // Step 1: Pre-warm Salisbury Rd West / HK Cultural Centre / Star Ferry (06:51)
+      // into the 1.5 GB tile cache so driving there has zero missing base tiles.
+      if (route.meta.id === 'kmb-8p') {
+        aimChaseAtTime(Math.min(411, route.totalDurationSec));
+        await waitForTiles(2200, 4500, 15, 42, 'Pre-loading Salisbury Rd & Cultural Centre (06:51)');
+        if (cancelled || viewer.isDestroyed()) return;
+      }
+
+      // Step 2: Settle on the exact 03:50 Hung Hom Bypass starting Chase Cam view
+      aimChaseAtTime(timeRef.current);
+      await waitForTiles(3500, 12500, 42, 96, 'Pre-loading Hung Hom Bypass & TST mesh (03:50)');
 
       if (!cancelled) {
         camStateRef.current.initialized = false;
